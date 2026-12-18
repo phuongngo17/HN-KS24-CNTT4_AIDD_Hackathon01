@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { createBooking, fetchBookings, fetchHealth, fetchRooms } from "./api/bookingsApi";
+import { checkInBooking, createBooking, fetchBookings, fetchHealth, fetchRooms } from "./api/bookingsApi";
 
 const INITIAL_FORM = {
   roomId: "1",
@@ -27,14 +27,17 @@ export default function App() {
   const [rooms, setRooms] = useState([]);
   const [bookings, setBookings] = useState([]);
   const [form, setForm] = useState(INITIAL_FORM);
-  const [filters, setFilters] = useState({ status: "", date: "" });
+  const [filters, setFilters] = useState({ status: "", date: "", minNights: "" });
   const [banner, setBanner] = useState(null);
 
-  async function refreshList(nextFilters = filters) {
+  async function refreshList(nextFilters = filters, clearBanner = false) {
     try {
       const [healthData, bookingsData] = await Promise.all([fetchHealth(), fetchBookings(nextFilters)]);
       setToday(healthData.today);
       setBookings(bookingsData.bookings);
+      if (clearBanner) {
+        setBanner(null);
+      }
     } catch (err) {
       setBanner({ type: "err", text: err.message });
     }
@@ -59,10 +62,20 @@ export default function App() {
     }
   }
 
+  async function handleCheckIn(bookingId) {
+    try {
+      const data = await checkInBooking(bookingId);
+      setBanner({ type: "ok", text: `Đã nhận phòng cho đơn #${data.booking.id}` });
+      await refreshList();
+    } catch (err) {
+      setBanner({ type: "err", text: err.message });
+    }
+  }
+
   function changeFilter(field, value) {
     const next = { ...filters, [field]: value };
     setFilters(next);
-    refreshList(next);
+    refreshList(next, true);
   }
 
   return (
@@ -109,11 +122,22 @@ export default function App() {
           <label>
             Có khách ở đêm <input type="date" value={filters.date} onChange={(e) => changeFilter("date", e.target.value)} />
           </label>
+          <label>
+            Số đêm tối thiểu{" "}
+            <input
+              type="text"
+              inputMode="numeric"
+              placeholder="VD: 2"
+              style={{ width: "80px" }}
+              value={filters.minNights}
+              onChange={(e) => changeFilter("minNights", e.target.value)}
+            />
+          </label>
         </div>
         <table>
           <thead>
             <tr>
-              <th>ID</th><th>Phòng</th><th>Khách</th><th>Nhận → Trả</th><th>Tiền phòng</th><th>Phí đổi</th><th>Trạng thái</th>
+              <th>ID</th><th>Phòng</th><th>Khách</th><th>Nhận → Trả</th><th>Tiền phòng</th><th>Phí đổi</th><th>Trạng thái</th><th>Thao tác</th>
             </tr>
           </thead>
           <tbody>
@@ -126,6 +150,13 @@ export default function App() {
                 <td>{money(booking.roomCharge)}</td>
                 <td>{money(booking.changeFee)}</td>
                 <td>{STATUS_LABELS[booking.status] || booking.status}</td>
+                <td>
+                  {booking.status === "BOOKED" && (
+                    <button type="button" onClick={() => handleCheckIn(booking.id)}>
+                      Nhận phòng
+                    </button>
+                  )}
+                </td>
               </tr>
             ))}
           </tbody>
