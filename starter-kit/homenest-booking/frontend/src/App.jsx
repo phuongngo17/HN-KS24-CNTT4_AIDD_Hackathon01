@@ -1,0 +1,136 @@
+import { useEffect, useState } from "react";
+import { createBooking, fetchBookings, fetchHealth, fetchRooms } from "./api/bookingsApi";
+
+const INITIAL_FORM = {
+  roomId: "1",
+  guestName: "",
+  checkInDate: "2026-12-26",
+  checkOutDate: "2026-12-27",
+};
+
+const STATUS_LABELS = {
+  BOOKED: "Đã đặt",
+  CHECKED_IN: "Đang ở",
+  CHECKED_OUT: "Đã trả phòng",
+  CANCELLED: "Đã huỷ",
+};
+
+const ROOM_TYPE_LABELS = {
+  STANDARD: "Tiêu chuẩn",
+  DELUXE: "Cao cấp",
+};
+
+const money = (value) => `${Number(value || 0).toLocaleString("vi-VN")} VND`;
+
+export default function App() {
+  const [today, setToday] = useState("...");
+  const [rooms, setRooms] = useState([]);
+  const [bookings, setBookings] = useState([]);
+  const [form, setForm] = useState(INITIAL_FORM);
+  const [filters, setFilters] = useState({ status: "", date: "" });
+  const [banner, setBanner] = useState(null);
+
+  async function refreshList(nextFilters = filters) {
+    try {
+      const [healthData, bookingsData] = await Promise.all([fetchHealth(), fetchBookings(nextFilters)]);
+      setToday(healthData.today);
+      setBookings(bookingsData.bookings);
+    } catch (err) {
+      setBanner({ type: "err", text: err.message });
+    }
+  }
+
+  useEffect(() => {
+    refreshList();
+    fetchRooms()
+      .then((data) => setRooms(data.rooms))
+      .catch((err) => setBanner({ type: "err", text: err.message }));
+  }, []);
+
+  async function handleCreate(event) {
+    event.preventDefault();
+    try {
+      const data = await createBooking({ ...form, roomId: Number(form.roomId) });
+      setBanner({ type: "ok", text: `Đã tạo đơn #${data.booking.id}` });
+      setForm(INITIAL_FORM);
+      await refreshList();
+    } catch (err) {
+      setBanner({ type: "err", text: err.message });
+    }
+  }
+
+  function changeFilter(field, value) {
+    const next = { ...filters, [field]: value };
+    setFilters(next);
+    refreshList(next);
+  }
+
+  return (
+    <div>
+      <h1>HomeNest</h1>
+      <div className="meta">Quản lý đặt phòng homestay · Ngày hệ thống: {today}</div>
+
+      {banner && <div className={`banner ${banner.type}`}>{banner.text}</div>}
+
+      <div className="card">
+        <h3>Tạo đơn đặt phòng</h3>
+        <form className="form-grid" onSubmit={handleCreate}>
+          <select value={form.roomId} onChange={(e) => setForm({ ...form, roomId: e.target.value })}>
+            {rooms.map((room) => (
+              <option key={room.id} value={room.id}>
+                {room.name} - {ROOM_TYPE_LABELS[room.roomType]} ({money(room.nightlyRate)}/đêm)
+              </option>
+            ))}
+          </select>
+          <input
+            placeholder="Tên khách"
+            value={form.guestName}
+            onChange={(e) => setForm({ ...form, guestName: e.target.value })}
+          />
+          <span />
+          <label>
+            Nhận phòng <input type="date" value={form.checkInDate} onChange={(e) => setForm({ ...form, checkInDate: e.target.value })} />
+          </label>
+          <label>
+            Trả phòng <input type="date" value={form.checkOutDate} onChange={(e) => setForm({ ...form, checkOutDate: e.target.value })} />
+          </label>
+          <button type="submit">Tạo đơn</button>
+        </form>
+      </div>
+
+      <div className="card">
+        <div className="filter-row">
+          <select value={filters.status} onChange={(e) => changeFilter("status", e.target.value)}>
+            <option value="">Tất cả trạng thái</option>
+            {Object.entries(STATUS_LABELS).map(([value, label]) => (
+              <option key={value} value={value}>{label}</option>
+            ))}
+          </select>
+          <label>
+            Có khách ở đêm <input type="date" value={filters.date} onChange={(e) => changeFilter("date", e.target.value)} />
+          </label>
+        </div>
+        <table>
+          <thead>
+            <tr>
+              <th>ID</th><th>Phòng</th><th>Khách</th><th>Nhận → Trả</th><th>Tiền phòng</th><th>Phí đổi</th><th>Trạng thái</th>
+            </tr>
+          </thead>
+          <tbody>
+            {bookings.map((booking) => (
+              <tr key={booking.id}>
+                <td>{booking.id}</td>
+                <td>{booking.room?.name}</td>
+                <td>{booking.guestName}</td>
+                <td>{booking.checkInDate} → {booking.checkOutDate}</td>
+                <td>{money(booking.roomCharge)}</td>
+                <td>{money(booking.changeFee)}</td>
+                <td>{STATUS_LABELS[booking.status] || booking.status}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  );
+}
