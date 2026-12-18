@@ -1,12 +1,18 @@
 package com.homenest.service;
 
+import com.homenest.dto.ChangeDateRequest;
+import com.homenest.dto.ChangeDateResponse;
 import com.homenest.dto.CreateBookingRequest;
 import com.homenest.exception.ApiException;
 import com.homenest.model.Booking;
+import com.homenest.model.BookingDateChange;
 import com.homenest.model.BookingStatus;
 import com.homenest.model.Room;
+import com.homenest.repository.BookingDateChangeRepository;
 import com.homenest.repository.BookingRepository;
 import com.homenest.repository.RoomRepository;
+import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.time.LocalDate;
 import java.time.format.DateTimeParseException;
 import java.time.temporal.ChronoUnit;
@@ -14,21 +20,26 @@ import java.util.List;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
 @Service
 public class BookingService {
   public static final int MAX_NIGHTS = 14;
+  public static final int MAX_DATE_CHANGES = 2;
   private static final List<BookingStatus> ACTIVE_STATUSES = List.of(BookingStatus.BOOKED, BookingStatus.CHECKED_IN);
 
   private final BookingRepository bookingRepository;
+  private final BookingDateChangeRepository bookingDateChangeRepository;
   private final RoomRepository roomRepository;
   private final String configuredToday;
 
   public BookingService(
       BookingRepository bookingRepository,
+      BookingDateChangeRepository bookingDateChangeRepository,
       RoomRepository roomRepository,
       @Value("${homenest.today:2026-12-18}") String configuredToday) {
     this.bookingRepository = bookingRepository;
+    this.bookingDateChangeRepository = bookingDateChangeRepository;
     this.roomRepository = roomRepository;
     this.configuredToday = configuredToday;
   }
@@ -122,9 +133,85 @@ public class BookingService {
     return bookingRepository.save(booking);
   }
 
-  private boolean hasConflict(Long roomId, LocalDate checkIn, LocalDate checkOut) {
+  private int calculatePercentage(int amount, int percent) {
+    return BigDecimal.valueOf(amount)
+        .multiply(BigDecimal.valueOf(percent))
+        .divide(BigDecimal.valueOf(100), 0, RoundingMode.HALF_UP)
+        .intValue();
+  }
+
+  private boolean hasConflict(Long roomId, LocalDate checkIn, LocalDate checkOut, Long excludeBookingId) {
     return bookingRepository.findByRoomIdAndStatusIn(roomId, ACTIVE_STATUSES).stream()
+        .filter(other -> excludeBookingId == null || !other.getId().equals(excludeBookingId))
         .anyMatch(other -> staysOverlap(checkIn, checkOut, other.getCheckInDate(), other.getCheckOutDate()));
+  }
+
+  @Transactional
+  public ChangeDateResponse changeBookingDate(Long bookingId, ChangeDateRequest request) {
+    Booking booking = bookingRepository.findById(bookingId)
+        .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "Booking not found"));
+    if (booking.getStatus() != BookingStatus.BOOKED) {
+      throw new ApiException(HttpStatus.CONFLICT, "Only BOOKED bookings can change check-in date");
+    }
+    LocalDate today = getToday();
+    LocalDate oldCheckInDate = booking.getCheckInDate();
+    if (oldCheckInDate.isBefore(today)) {
+      throw new ApiException(HttpStatus.CONFLICT, "Cannot change date after the check-in date has passed");
+    }
+    if (booking.getChangeCount() >= MAX_DATE_CHANGES) {
+      throw new ApiException(HttpStatus.CONFLICT, "Booking has reached the maximum of 2 date changes");
+    }
+    if (request == null) {
+      throw new ApiException(HttpStatus.BAD_REQUEST, "newCheckInDate is required");
+    }
+    LocalDate newCheckInDate = parseStrictDate(request.getNewCheckInDate(), "newCheckInDate");
+    if (newCheckInDate.isBefore(today)) {
+      throw new ApiException(HttpStatus.BAD_REQUEST, "newCheckInDate cannot be before today");
+    }
+    if (newCheckInDate.equals(oldCheckInDate)) {
+      throw new ApiException(HttpStatus.BAD_REQUEST, "newCheckInDate must be different from current checkInDate");
+    }
+
+    long nights = ChronoUnit.DAYS.between(oldCheckInDate, booking.getCheckOutDate());
+    LocalDate newCheckOutDate = newCheckInDate.plusDays(nights);
+    if (hasConflict(booking.getRoom().getId(), newCheckInDate, newCheckOutDate, booking.getId())) {
+      throw new ApiException(HttpStatus.CONFLICT, "Room is already booked for the new dates");
+    }
+
+    int noticeDays = (int) ChronoUnit.DAYS.between(today, oldCheckInDate);
+    int fee;
+    if (noticeDays >= 7) {
+      fee = 0;
+    } else if (noticeDays >= 3) {
+      fee = calculatePercentage(booking.getRoomCharge(), 10);
+    } else {
+      fee = calculatePercentage(booking.getRoomCharge(), 25);
+    }
+
+    booking.setCheckInDate(newCheckInDate);
+    booking.setCheckOutDate(newCheckOutDate);
+    booking.setChangeCount(booking.getChangeCount() + 1);
+    booking.setChangeFee(booking.getChangeFee() + fee);
+    Booking savedBooking = bookingRepository.save(booking);
+
+    BookingDateChange change = new BookingDateChange();
+    change.setBooking(savedBooking);
+    change.setOldCheckInDate(oldCheckInDate);
+    change.setNewCheckInDate(newCheckInDate);
+    change.setNoticeDays(noticeDays);
+    change.setFee(fee);
+    change.setChangedDate(today);
+    bookingDateChangeRepository.save(change);
+
+    List<BookingDateChange> history = bookingDateChangeRepository.findByBookingIdOrderByIdAsc(savedBooking.getId());
+    return new ChangeDateResponse(savedBooking, fee, history);
+  }
+
+  public List<BookingDateChange> getBookingHistory(Long bookingId) {
+    if (!bookingRepository.existsById(bookingId)) {
+      throw new ApiException(HttpStatus.NOT_FOUND, "Booking not found");
+    }
+    return bookingDateChangeRepository.findByBookingIdOrderByIdAsc(bookingId);
   }
 
   public Booking createBooking(CreateBookingRequest request) {
@@ -148,7 +235,7 @@ public class BookingService {
     if (nights > MAX_NIGHTS) {
       throw new ApiException(HttpStatus.BAD_REQUEST, "A booking lasts at most 14 nights");
     }
-    if (hasConflict(room.getId(), checkInDate, checkOutDate)) {
+    if (hasConflict(room.getId(), checkInDate, checkOutDate, null)) {
       throw new ApiException(HttpStatus.CONFLICT, "Room is already booked for these nights");
     }
 

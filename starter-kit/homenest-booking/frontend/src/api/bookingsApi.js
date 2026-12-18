@@ -42,3 +42,17 @@ export async function checkInBooking(id) {
     })
   );
 }
+
+export async function changeBookingDate(id, newCheckInDate) {
+  return parseResponse(
+    await fetch(`/api/bookings/${id}/change-date`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ newCheckInDate }),
+    })
+  );
+}
+
+export async function fetchBookingHistory(id) {
+  return parseResponse(await fetch(`/api/bookings/${id}/history`));
+}

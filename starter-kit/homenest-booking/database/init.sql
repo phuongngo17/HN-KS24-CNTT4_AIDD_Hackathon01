@@ -28,6 +28,18 @@ CREATE TABLE bookings (
   CONSTRAINT fk_bookings_room FOREIGN KEY (room_id) REFERENCES rooms(id)
 );
 
+CREATE TABLE booking_date_changes (
+  id BIGINT AUTO_INCREMENT PRIMARY KEY,
+  booking_id BIGINT NOT NULL,
+  old_check_in_date DATE NOT NULL,
+  new_check_in_date DATE NOT NULL,
+  notice_days INT NOT NULL,
+  fee INT NOT NULL,
+  changed_date DATE NOT NULL,
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  CONSTRAINT fk_booking_date_changes_booking FOREIGN KEY (booking_id) REFERENCES bookings(id)
+);
+
 -- Default system date (HOMENEST_TODAY): 2026-12-18
 
 INSERT INTO rooms (id, name, room_type, nightly_rate) VALUES
