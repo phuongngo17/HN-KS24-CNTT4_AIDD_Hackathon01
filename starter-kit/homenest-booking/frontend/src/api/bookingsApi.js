@@ -56,3 +56,28 @@ export async function changeBookingDate(id, newCheckInDate) {
 export async function fetchBookingHistory(id) {
   return parseResponse(await fetch(`/api/bookings/${id}/history`));
 }
+
+export async function cancelBooking(id) {
+  return parseResponse(
+    await fetch(`/api/bookings/${id}/cancel`, {
+      method: "POST",
+    })
+  );
+}
+
+export async function changeBookingRoom(id, newRoomId) {
+  return parseResponse(
+    await fetch(`/api/bookings/${id}/change-room`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ newRoomId }),
+    })
+  );
+}
+
+export async function fetchDailyReport(date) {
+  const params = new URLSearchParams();
+  if (date) params.set("date", date);
+  const query = params.toString();
+  return parseResponse(await fetch(`/api/reports/daily${query ? `?${query}` : ""}`));
+}
